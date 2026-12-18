@@ -1,0 +1,23 @@
+#!/bin/bash
+#BSUB -J v9_capacity_gpu
+#BSUB -q short
+#BSUB -n 2
+#BSUB -W 00:30
+#BSUB -R "span[hosts=1]"
+#BSUB -gpu "num=2:mode=exclusive_process"
+#BSUB -o capacity_gpu.%J.out
+#BSUB -e capacity_gpu.%J.err
+set -euo pipefail
+cd "${LS_SUBCWD:-$PWD}"
+module load "${MPI_MODULE:-SpectrumMPI/10.1.0}"
+if [[ -n "${CUDA_MODULE:-}" ]]; then
+    module load "$CUDA_MODULE"
+elif ! command -v nvcc >/dev/null; then
+    if [[ -x /usr/local/cuda/bin/nvcc ]]; then
+        export PATH="/usr/local/cuda/bin:$PATH"
+    else
+        module load CUDA
+    fi
+fi
+flock .build.lock make gpu
+bash run.sh capacity_gpu

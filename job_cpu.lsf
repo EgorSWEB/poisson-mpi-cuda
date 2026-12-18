@@ -1,0 +1,13 @@
+#!/bin/bash
+#BSUB -J v9_cpu
+#BSUB -q short
+#BSUB -n 20
+#BSUB -W 00:30
+#BSUB -R "span[hosts=1] rusage[mem=1800]"
+#BSUB -o cpu.%J.out
+#BSUB -e cpu.%J.err
+set -euo pipefail
+cd "${LS_SUBCWD:-$PWD}"
+module load "${MPI_MODULE:-SpectrumMPI/10.1.0}"
+flock .build.lock make cpu
+bash run.sh cpu

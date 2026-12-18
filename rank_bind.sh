@@ -20,16 +20,6 @@ for range in "${ranges[@]}"; do
     done
 done
 read -r -a ordered <<< "${cpus[*]}"
-min_cores=${MIN_PHYSICAL_CORES:-0}
-if ((min_cores>0)); then
-    if ((${#lanes[@]} < min_cores)); then
-        printf 'Rank on %s can see %s physical cores, requested %s\n' \
-               "$(hostname)" "${#lanes[@]}" "$min_cores" >&2
-        exit 1
-    fi
-    printf 'Rank %s on %s: %s physical cores, OpenMP CPUs %s\n' \
-           "${OMPI_COMM_WORLD_RANK:-unknown}" "$(hostname)" "${#lanes[@]}" "${ordered[*]:0:threads}" >&2
-fi
 if ((${#ordered[@]} < threads)); then
     printf 'Rank can see %s hardware threads, requested %s\n' "${#ordered[@]}" "$threads" >&2
     exit 1
