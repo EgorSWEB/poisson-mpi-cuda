@@ -1,11 +1,13 @@
 #!/bin/bash
-#BSUB -J v9_mpi_small
+#BSUB -J v9_hybrid_small
 #BSUB -q short
-#BSUB -n 4
+#BSUB -n 8
 #BSUB -W 00:20
 #BSUB -R "span[hosts=1]"
-#BSUB -o small.%J.out
-#BSUB -e small.%J.err
+#BSUB -o hybrid_small.%J.out
+#BSUB -e hybrid_small.%J.err
 set -euo pipefail
 cd "${LS_SUBCWD:-$PWD}"
+module load "${MPI_MODULE:-SpectrumMPI/10.1.0}"
+flock .build.lock make
 bash run.sh small

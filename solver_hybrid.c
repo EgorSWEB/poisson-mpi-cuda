@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include <mpi.h>
+#include <omp.h>
 
 typedef struct {
     MPI_Comm comm;
@@ -62,6 +63,7 @@ void apply(Grid *g, double cx, double cy, const double *diag,
 {
     exchange(g, v);
     int s = g->stride;
+#pragma omp parallel for schedule(static)
     for (int i=1; i<=g->nx; ++i)
         for (int j=1; j<=g->ny; ++j) {
             size_t k = (size_t)i*s+j;
@@ -73,6 +75,7 @@ void apply(Grid *g, double cx, double cy, const double *diag,
 double dot(Grid *g, const double *a, const double *b)
 {
     double local = 0.0, global;
+#pragma omp parallel for reduction(+:local) schedule(static)
     for (int i=1; i<=g->nx; ++i)
         for (int j=1; j<=g->ny; ++j) {
             size_t k = (size_t)i*g->stride+j;
@@ -177,7 +180,20 @@ double cell_area(double a, double b, double c, double d)
 
 int main(int argc, char **argv)
 {
-    MPI_Init(&argc, &argv);
+    int provided;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+    if (provided < MPI_THREAD_FUNNELED) MPI_Abort(MPI_COMM_WORLD,1);
+    if (argc < 3 || atoi(argv[1]) < 2 || atoi(argv[2]) < 2) {
+        fprintf(stderr,"Usage: hybrid M N [delta] [limit] [solution.csv]\n");
+        MPI_Abort(MPI_COMM_WORLD,1);
+    }
+    int threads=1;
+    omp_set_dynamic(0);
+#pragma omp parallel
+    {
+#pragma omp single
+        threads=omp_get_num_threads();
+    }
     Grid g;
     MPI_Comm_rank(MPI_COMM_WORLD,&g.rank);
     MPI_Comm_size(MPI_COMM_WORLD,&g.processes);
@@ -209,6 +225,7 @@ int main(int argc, char **argv)
     double cx=1/(hx*hx), cy=1/(hy*hy);
     MPI_Barrier(g.comm);
     double t0=MPI_Wtime();
+#pragma omp parallel for schedule(static)
     for (int i=1;i<=g.nx;++i) {
         int gi=g.i0+i-1;
         double x=-1.0+gi*hx;
@@ -231,6 +248,7 @@ int main(int argc, char **argv)
     MPI_Reduce(&local_setup,&setup,1,MPI_DOUBLE,MPI_MAX,0,g.comm);
     MPI_Barrier(g.comm);
     t0=MPI_Wtime();
+#pragma omp parallel for schedule(static)
     for (int i=1;i<=g.nx;++i)
         for (int j=1;j<=g.ny;++j) {
             size_t k=(size_t)i*g.stride+j;
@@ -243,14 +261,16 @@ int main(int argc, char **argv)
         double pap=dot(&g,p,ap);
         if (!(pap>0) || !isfinite(pap) || !(rho>0) || !isfinite(rho)) { broken=1; break; }
         double alpha=rho/pap;
-        double local[2]={0,0}, global[2];
+        double change=0, next_local=0, global[2];
+#pragma omp parallel for reduction(+:change,next_local) schedule(static)
         for (int i=1;i<=g.nx;++i)
             for (int j=1;j<=g.ny;++j) {
                 size_t k=(size_t)i*g.stride+j;
                 double dw=alpha*p[k];
                 w[k]+=dw; r[k]-=alpha*ap[k]; z[k]=r[k]/diag[k];
-                local[0]+=dw*dw; local[1]+=r[k]*z[k];
+                change+=dw*dw; next_local+=r[k]*z[k];
             }
+        double local[2]={change,next_local};
         MPI_Allreduce(local,global,2,MPI_DOUBLE,MPI_SUM,g.comm);
         iterations=it+1;
         step=sqrt(hx*hy*global[0]);
@@ -259,6 +279,7 @@ int main(int argc, char **argv)
         if (!isfinite(step) || !isfinite(next)) { broken=1; converged=0; break; }
         if (converged) break;
         double beta=next/rho;
+#pragma omp parallel for schedule(static)
         for (int i=1;i<=g.nx;++i)
             for (int j=1;j<=g.ny;++j) {
                 size_t k=(size_t)i*g.stride+j;
@@ -269,19 +290,21 @@ int main(int argc, char **argv)
     double local_time=MPI_Wtime()-t0,elapsed;
     MPI_Reduce(&local_time,&elapsed,1,MPI_DOUBLE,MPI_MAX,0,g.comm);
     apply(&g,cx,cy,diag,w,aw);
-    double local[3]={0,0,0},global[3];
+    double res=0, normb=0, energy=0, global[3];
+#pragma omp parallel for reduction(+:res,normb,energy) schedule(static)
     for (int i=1;i<=g.nx;++i)
         for (int j=1;j<=g.ny;++j) {
             size_t k=(size_t)i*g.stride+j;
             double e=b[k]-aw[k];
-            local[0]+=e*e; local[1]+=b[k]*b[k];
-            local[2]+=.5*w[k]*aw[k]-b[k]*w[k];
+            res+=e*e; normb+=b[k]*b[k];
+            energy+=.5*w[k]*aw[k]-b[k]*w[k];
         }
+    double local[3]={res,normb,energy};
     MPI_Allreduce(local,global,3,MPI_DOUBLE,MPI_SUM,g.comm);
     double relative=sqrt(global[0]/fmax(global[1],1e-300));
     int ok=converged && !broken && isfinite(relative) && isfinite(global[2]);
-    if (!g.rank) printf("mpi,%d,%d,%d,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.17g,%s,%d,%d\n",
-        m,n,g.processes,iterations,elapsed,setup,delta,eps,step,relative,
+    if (!g.rank) printf("hybrid,%d,%d,%d,%d,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.17g,%s,%d,%d\n",
+        m,n,g.processes,threads,iterations,elapsed,setup,delta,eps,step,relative,
         hx*hy*global[2],ok?"ok":"failed",g.dims[0],g.dims[1]);
     if (argc>5) save(&g,m,n,w,argv[5]);
     if (!ok && !g.rank) fprintf(stderr,"PCG did not converge\n");
