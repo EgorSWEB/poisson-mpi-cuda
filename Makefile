@@ -1,11 +1,11 @@
-CC = gcc
+CC = cc
+MPICC = mpicc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
-LDLIBS = -lm
 
-all: seq omp
+all: seq mpi
 
-seq: solver.c
-	$(CC) $(CFLAGS) solver.c -o seq $(LDLIBS)
+seq: solver_seq.c
+	$(CC) $(CFLAGS) solver_seq.c -o seq -lm
 
-omp: solver.c
-	$(CC) $(CFLAGS) -fopenmp solver.c -o omp $(LDLIBS)
+mpi: solver_mpi.c
+	$(MPICC) $(CFLAGS) solver_mpi.c -o mpi -lm

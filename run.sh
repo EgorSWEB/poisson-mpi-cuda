@@ -4,47 +4,56 @@ cd "$(dirname "$0")"
 suite=${1:-small}
 repeats=${REPEATS:-3}
 delta=${DELTA:-1e-10}
-out="results/${suite}_${LSB_JOBID:-local}_$(date +%Y%m%d_%H%M%S)"
+out="results/${suite}_${LSB_JOBID:-mac}_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$out"
-export OMP_DYNAMIC=FALSE
-export OMP_PLACES=cores
-export OMP_PROC_BIND=spread
-cp solver.c Makefile run.sh job_small.lsf job_table.lsf "$out/"
+cp solver_seq.c solver_mpi.c Makefile run.sh job_small.lsf job_table.lsf "$out/"
 {
+    date
     hostname
-    date -Is
     uname -a
-    lscpu
-    "${CC:-gcc}" --version
-    env | sort | grep -E '^(OMP_|LSB_)' || true
-    sha256sum solver.c seq omp
+    "${CC:-cc}" --version
+    "${MPICC:-mpicc}" -show 2>/dev/null || "${MPICC:-mpicc}" --showme 2>/dev/null || true
+    env | sort | grep -E '^(LSB_|MPI|OMPI_|I_MPI_)' || true
+    if command -v sha256sum >/dev/null; then sha256sum solver_seq.c solver_mpi.c seq mpi
+    else shasum -a 256 solver_seq.c solver_mpi.c seq mpi; fi
     echo "suite=$suite repeats=$repeats delta=$delta"
 } > "$out/environment.txt"
-printf 'mode,M,N,threads,iterations,seconds,setup_seconds,delta,epsilon,step_norm,relative_residual,functional,status
-' > "$out/raw.csv"
+printf 'mode,M,N,processes,iterations,seconds,setup_seconds,delta,epsilon,step_norm,relative_residual,functional,status,px,py\n' > "$out/raw.csv"
 run_case() {
-    local mode=$1 m=$2 n=$3 t=$4
-    export OMP_NUM_THREADS=$t
-    ./$mode "$m" "$n" "$delta" 1000000 > /dev/null
-    for ((rep=1; rep<=repeats; rep++)); do
-        ./$mode "$m" "$n" "$delta" 1000000 >> "$out/raw.csv"
-    done
+    local mode=$1 m=$2 n=$3 processes=$4 save=$5 line
+    if [[ "$mode" == seq ]]; then
+        ./seq "$m" "$n" "$delta" 1000000 > /dev/null
+        for ((rep=1; rep<=repeats; rep++)); do
+            line=$(./seq "$m" "$n" "$delta" 1000000)
+            printf '%s,1,1\n' "$line" >> "$out/raw.csv"
+        done
+        if [[ "$save" == yes ]]; then ./seq "$m" "$n" "$delta" 1000000 "$out/seq_${m}_${n}.csv" > /dev/null; fi
+    else
+        "${MPIEXEC:-mpiexec}" ${MPIEXEC_ARGS:-} -n "$processes" ./mpi "$m" "$n" "$delta" 1000000 > /dev/null
+        for ((rep=1; rep<=repeats; rep++)); do
+            "${MPIEXEC:-mpiexec}" ${MPIEXEC_ARGS:-} -n "$processes" ./mpi "$m" "$n" "$delta" 1000000 >> "$out/raw.csv"
+        done
+        if [[ "$save" == yes ]]; then
+            "${MPIEXEC:-mpiexec}" ${MPIEXEC_ARGS:-} -n "$processes" ./mpi "$m" "$n" "$delta" 1000000 "$out/mpi_${m}_${n}_p${processes}.csv" > /dev/null
+        fi
+    fi
 }
 if [[ "$suite" == small ]]; then
-    for m in 20 40 80; do
-        run_case seq "$m" "$m" 1
-        ./seq "$m" "$m" "$delta" 1000000 "$out/solution_${m}.csv" > /dev/null
+    run_case seq 80 80 1 yes
+    for p in 1 2 4; do run_case mpi 80 80 "$p" yes; done
+elif [[ "$suite" == table ]]; then
+    run_case seq 400 600 1 yes
+    for p in 1 2 4 8 16; do
+        save=no; if [[ "$p" == 16 ]]; then save=yes; fi
+        run_case mpi 400 600 "$p" "$save"
     done
-    for t in 1 4 16; do
-        run_case omp 80 80 "$t"
-        OMP_NUM_THREADS=$t ./omp 80 80 "$delta" 1000000 "$out/solution_omp_80_${t}.csv" > /dev/null
+    run_case seq 800 1200 1 yes
+    for p in 1 4 8 16 32; do
+        save=no; if [[ "$p" == 32 ]]; then save=yes; fi
+        run_case mpi 800 1200 "$p" "$save"
     done
 else
-    run_case seq 400 600 1
-    for t in 1 2 4 8 16; do run_case omp 400 600 "$t"; done
-    run_case seq 800 1200 1
-    for t in 1 4 8 16 32; do run_case omp 800 1200 "$t"; done
-    ./seq 800 1200 "$delta" 1000000 "$out/solution_800.csv" > /dev/null
+    echo "Use small or table" >&2; exit 1
 fi
 printf 'complete\n' > "$out/COMPLETED"
 printf 'Saved: %s\n' "$out"

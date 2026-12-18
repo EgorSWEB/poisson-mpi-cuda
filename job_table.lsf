@@ -1,9 +1,9 @@
 #!/bin/bash
-#BSUB -J v9_table
-#BSUB -q normal
-#BSUB -n 20
-#BSUB -W 02:00
-#BSUB -R "span[hosts=1]"
+#BSUB -J v9_mpi_table
+#BSUB -q short
+#BSUB -n 32
+#BSUB -W 00:30
+#BSUB -R "span[ptile=16]"
 #BSUB -o table.%J.out
 #BSUB -e table.%J.err
 set -euo pipefail
