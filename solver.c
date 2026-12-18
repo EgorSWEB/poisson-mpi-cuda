@@ -3,12 +3,19 @@
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 double timer(void)
 {
+#ifdef _OPENMP
+    return omp_get_wtime();
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + 1e-9 * t.tv_nsec;
+#endif
 }
 
 double primitive(double x)
@@ -40,6 +47,9 @@ double cell_area(double a, double b, double c, double d)
 void apply(int m, int n, double cx, double cy,
            const double *diag, const double *v, double *av)
 {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
     for (int i=1; i<m; ++i) {
         for (int j=1; j<n; ++j) {
             size_t k = (size_t)i * (n + 1) + j;
@@ -53,6 +63,9 @@ void apply(int m, int n, double cx, double cy,
 double dot(int m, int n, const double *a, const double *b)
 {
     double s=0.0;
+#ifdef _OPENMP
+#pragma omp parallel for reduction(+:s) schedule(static)
+#endif
     for (int i=1; i<m; ++i)
         for (int j=1; j<n; ++j) {
             size_t k = (size_t)i * (n + 1) + j;
@@ -93,7 +106,19 @@ int main(int argc, char **argv)
     double cy = 1.0 / (hy * hy);
     int threads=1;
     const char *mode="seq";
+#ifdef _OPENMP
+    mode="omp";
+    omp_set_dynamic(0);
+#pragma omp parallel
+    {
+#pragma omp single
+        threads=omp_get_num_threads();
+    }
+#endif
     double t0=timer();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
     for (int i=1; i<m; ++i) {
         double x=-1.0+i*hx;
         for (int j=1; j<n; ++j) {
@@ -112,6 +137,9 @@ int main(int argc, char **argv)
     }
     double setup=timer()-t0;
     t0=timer();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
     for (int i=1; i<m; ++i)
         for (int j=1; j<n; ++j) {
             size_t k = (size_t)i * (n + 1) + j;
@@ -134,6 +162,9 @@ int main(int argc, char **argv)
         double alpha = rho / pap;
         double change = 0.0;
         double next = 0.0;
+#ifdef _OPENMP
+#pragma omp parallel for reduction(+:change,next) schedule(static)
+#endif
         for (int i=1; i<m; ++i)
             for (int j=1; j<n; ++j) {
                 size_t k = (size_t)i * (n + 1) + j;
@@ -154,6 +185,9 @@ int main(int argc, char **argv)
         }
         if (converged) break;
         double beta=next/rho;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
         for (int i=1; i<m; ++i)
             for (int j=1; j<n; ++j) {
                 size_t k = (size_t)i * (n + 1) + j;

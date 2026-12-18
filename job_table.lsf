@@ -1,0 +1,11 @@
+#!/bin/bash
+#BSUB -J v9_table
+#BSUB -q normal
+#BSUB -n 20
+#BSUB -W 02:00
+#BSUB -R "span[hosts=1]"
+#BSUB -o table.%J.out
+#BSUB -e table.%J.err
+set -euo pipefail
+cd "${LS_SUBCWD:-$PWD}"
+bash run.sh table

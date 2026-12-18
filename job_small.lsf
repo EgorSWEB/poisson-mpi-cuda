@@ -1,0 +1,11 @@
+#!/bin/bash
+#BSUB -J v9_small
+#BSUB -q normal
+#BSUB -n 16
+#BSUB -W 00:20
+#BSUB -R "span[hosts=1]"
+#BSUB -o small.%J.out
+#BSUB -e small.%J.err
+set -euo pipefail
+cd "${LS_SUBCWD:-$PWD}"
+bash run.sh small
